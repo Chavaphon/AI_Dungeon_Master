@@ -7,7 +7,11 @@ no game logic.
     python -m adm.cli smoke --manifest experiments/smoke_grid.json
     python -m adm.cli batch --manifest experiments/main_grid.json
 
-`play` is an interactive condition D session. The model is checked against
+`play` is an interactive condition D session. With no `--scenario` it first
+shows a numbered menu of the scenarios, the tutorial first; with no `--seed` it
+draws one from the operating system, never from `random`, and prints it with
+the command that replays the game, at the start and at the end
+(`adm/play/picker.py`, WBS 13.6). The model is checked against
 `config/model.json` and freshly loaded first (docs/model_selection.md section 4).
 The player first sees the briefing (`adm/play/briefing.py`, WBS 13.4): the
 scenario's title, labelled "Narrated by AI", and its opening narration, then who
@@ -101,6 +105,7 @@ from adm.orchestration.session import (
     new_run_log,
     run_script,
 )
+from adm.play import picker
 from adm.play.briefing import BEGIN, briefing
 from adm.play.commands import HINT, is_command, run_command
 from adm.play.guide import guide as how_to_play
@@ -150,6 +155,23 @@ ScenarioOption = Annotated[
     Path, typer.Option(exists=True, dir_okay=False, help="Scenario JSON file.")
 ]
 SeedOption = Annotated[int, typer.Option(help="Run seed: fixes the dice and the model's sampling.")]
+PickedScenarioOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--scenario",
+        exists=True,
+        dir_okay=False,
+        help="Scenario JSON file. Leave out to choose from a menu.",
+    ),
+]
+PickedSeedOption = Annotated[
+    int | None,
+    typer.Option(
+        "--seed",
+        help="Run seed: fixes the dice and the model's sampling. "
+        "Leave out to draw one, which is printed so the game can be replayed.",
+    ),
+]
 RunsOption = Annotated[Path, typer.Option(help="Directory the audit log is written under.")]
 ModeOption = Annotated[
     Mode,
@@ -206,22 +228,48 @@ def _exits_on_refusal(console: Console) -> Iterator[None]:
 
 @app.command()
 def play(
-    scenario: ScenarioOption,
-    seed: SeedOption,
+    scenario: PickedScenarioOption = None,
+    seed: PickedSeedOption = None,
     runs: RunsOption = RUNS,
     mode: ModeOption = Mode.BEGINNER,
     no_color: NoColorOption = False,
 ) -> None:
-    """Play a scenario interactively under condition D."""
+    """Play a scenario interactively under condition D. With no --scenario, choose
+    one from a menu; with no --seed, a seed is drawn and printed so the game can
+    be played again."""
     screen = Screen.make(plain=no_color)
     console = screen.console
+    if scenario is None:
+        scenario = _pick(screen)
+    if seed is None:
+        seed = picker.draw_seed()
+    replay = f"Seed {seed}. To play this game again: {picker.replay_command(scenario, seed)}"
     loaded = load_scenario(scenario)
     opened = open_session(console, loaded, seed, runs, D, working=screen.working)
     with _exits_on_refusal(console), opened as session:
         # A copy: display code never touches the game state (invariant 1).
         screen.show(briefing(loaded, session.state.model_copy(deep=True), mode))
+        screen.system(replay)
         assert isinstance(session, Session), "play is always condition D"
         _loop(screen, session, mode)
+        screen.system(replay)
+
+
+def _pick(screen: Screen) -> Path:
+    """The scenario the player picks from the menu. End of input or Ctrl+C
+    leaves before any model loads."""
+    rows = picker.choices()
+    screen.show(picker.menu(rows))
+    try:
+        while True:
+            index = picker.parse_choice(screen.input(f"\n{picker.CHOOSE} {PROMPT}"), len(rows))
+            if index is not None:
+                screen.blank()
+                return rows[index].path
+            screen.system(picker.INVALID)
+    except (EOFError, KeyboardInterrupt):
+        screen.blank()
+        raise typer.Exit(0) from None
 
 
 @app.command()
