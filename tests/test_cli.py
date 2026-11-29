@@ -33,9 +33,12 @@ from adm.engine.scenario import Scenario, ScriptedInput, initial_state, load_sce
 from adm.engine.state import GameState
 from adm.orchestration.client import Message, ModelReply, ModelUnavailable, Phase
 from adm.orchestration.loop import REPHRASE
+from adm.play import picker
 from adm.play.briefing import AI_LABEL, BEGIN
 from adm.play.commands import HINT, UNKNOWN
 from adm.play.hints import TITLE
+from adm.play.recap import INVALID as NEXT_INVALID
+from adm.play.recap import NEXT_TITLE
 from adm.play.results import result_lines
 from adm.play.screen import THINKING
 from adm.play.vocabulary import JARGON, Mode
@@ -60,6 +63,18 @@ class FakeClient:
     def chat(self, messages: Sequence[Message], *, phase: Phase, seed: int) -> ModelReply:
         reply = NARRATION if phase == "narration" else self.toolcalls.pop(0)
         return ModelReply(reply, 3000, 40, 0, 0, "stop", 0)
+
+
+class RecordingClient(FakeClient):
+    """A FakeClient that keeps every request it was sent."""
+
+    def __init__(self, *toolcalls: str) -> None:
+        super().__init__(*toolcalls)
+        self.calls: list[tuple[Phase, list[Message], int]] = []
+
+    def chat(self, messages: Sequence[Message], *, phase: Phase, seed: int) -> ModelReply:
+        self.calls.append((phase, list(messages), seed))
+        return super().chat(messages, phase=phase, seed=seed)
 
 
 def _play(
@@ -245,6 +260,120 @@ def test_no_color_has_no_escape_codes_and_no_box_drawing(
     assert log_differences(first, _records(tmp_path / "beginner")) == [], "the same log"
 
 
+# --- the end-of-scenario recap (WBS 13.10) ---------------------------------------------
+
+
+class ScriptClient(RecordingClient):
+    """Proposes the expected call of the scripted input the player typed, as
+    the replay harness does, and keeps every request."""
+
+    def __init__(self, scenario: Scenario = SCENARIO) -> None:
+        super().__init__()
+        self.expected = {i.text: i.expected_call for i in scenario.scripted_inputs}
+
+    def chat(self, messages: Sequence[Message], *, phase: Phase, seed: int) -> ModelReply:
+        if phase == "toolcall":
+            said = next(m["content"] for m in messages if m["role"] == "user")
+            self.toolcalls = [json.dumps(self.expected.get(said) or {"tool": None})]
+        return super().chat(messages, phase=phase, seed=seed)
+
+
+def _through_the_fight() -> list[str]:
+    """s01's inputs up to the one that wins its only fight (input 6 at seed 12345)."""
+    return [i.text for i in SCENARIO.scripted_inputs[:7]]
+
+
+def test_quit_shows_the_recap_and_the_offer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    keys = "\n".join([SCENARIO.scripted_inputs[0].text, "/quit", "seven", "3"]) + "\n"
+    code, output = _play(monkeypatch, tmp_path, ScriptClient(), keys)
+    assert code == 0, output
+    assert "How it went" in output and "Ended early." in output
+    assert "Turns played: 1" in output and f"Seed {SEED}." in output
+    assert "1. Play again (new seed) 2. Choose another scenario 3. Quit" in output
+    assert "Keep playing" not in output, "only after a victory"
+    assert NEXT_INVALID in output, "a word is refused"
+    assert output.index("How it went") < output.index("1 turns (0 failed)")
+
+
+def test_the_recap_makes_no_model_call_and_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The acceptance of #260: a session with the recap and the same session
+    with it patched out make the same model calls and the same log."""
+    keys = "\n".join([*_through_the_fight(), "4"]) + "\n"
+    shown, hidden = ScriptClient(), ScriptClient()
+    code, with_recap = _play(monkeypatch, tmp_path / "on", shown, keys)
+    assert code == 0, with_recap
+    monkeypatch.setattr(cli, "recap", lambda records, state, outcome, replay: Text())
+    code, without = _play(monkeypatch, tmp_path / "off", hidden, keys)
+    assert code == 0, without
+
+    assert "Victory!" in with_recap and "Victory!" not in without
+    assert shown.calls == hidden.calls
+    first, second = _records(tmp_path / "on"), _records(tmp_path / "off")
+    assert len(first) == len(second) == 7, "one record per input, none for the recap"
+    assert log_differences(first, second) == []
+
+
+def test_winning_the_last_fight_ends_the_scenario_and_offers_to_keep_playing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    after = SCENARIO.scripted_inputs[7].text
+    keys = "\n".join([*_through_the_fight(), "1", after, "/quit", "4"]) + "\n"
+    client = ScriptClient()
+    code, output = _play(monkeypatch, tmp_path, client, keys)
+    assert code == 0, output
+    assert output.count("Victory! Every enemy is knocked out.") == 2, "at the end and on /quit"
+    assert "1. Keep playing 2. Play again (new seed) 3. Choose another scenario 4. Quit" in output
+    assert [r["player_input"] for r in _records(tmp_path)] == [*_through_the_fight(), after]
+
+
+def test_play_again_starts_a_new_game_at_a_new_seed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(picker, "draw_seed", lambda: 424242)
+    first = SCENARIO.scripted_inputs[0].text
+    keys = "\n".join([first, "/quit", "1", "", first, "/quit", "3"]) + "\n"
+    code, output = _play(monkeypatch, tmp_path, ScriptClient(), keys)
+    assert code == 0, output
+    assert output.count("You are...") == 2, "a second briefing"
+    for seed in (SEED, 424242):
+        assert len(read_log(log_path(tmp_path, "D", SCENARIO.scenario_id, seed))) == 1
+
+
+def test_choose_another_scenario_opens_the_menu(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(picker, "draw_seed", lambda: 424242)
+    other = load_scenario(ROOT / "scenarios" / "s02_toll_bridge.json")
+    keys = "\n".join(["/quit", "2", _menu_number(other.scenario_id), "", "/quit", "3"]) + "\n"
+    code, output = _play(monkeypatch, tmp_path, ScriptClient(), keys)
+    assert code == 0, output
+    assert "Choose a scenario" in output and other.opening_narration in output
+    assert not log_path(tmp_path, "D", other.scenario_id, 424242).exists(), "no turn, no log"
+    assert output.count("How it went") == 2
+
+
+def test_ctrl_c_shows_the_recap_with_no_offer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    typed = iter(["", "I look around the cellar"])
+
+    def keyboard(self: object, prompt: str = "", **kwargs: object) -> str:
+        try:
+            return next(typed)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+
+    monkeypatch.setattr(cli.Console, "input", keyboard)
+    code, output = _play(monkeypatch, tmp_path, FakeClient(LOOK), "")
+    assert code == 0, output
+    assert "Ended early." in output and "Turns played: 1" in output
+    assert NEXT_TITLE not in output
+
+
 # --- slash commands (WBS 13.1) ---------------------------------------------------
 
 ATTACK = json.dumps(
@@ -257,18 +386,6 @@ ATTACK = json.dumps(
         },
     }
 )
-
-
-class RecordingClient(FakeClient):
-    """A FakeClient that keeps every request it was sent."""
-
-    def __init__(self, *toolcalls: str) -> None:
-        super().__init__(*toolcalls)
-        self.calls: list[tuple[Phase, list[Message], int]] = []
-
-    def chat(self, messages: Sequence[Message], *, phase: Phase, seed: int) -> ModelReply:
-        self.calls.append((phase, list(messages), seed))
-        return super().chat(messages, phase=phase, seed=seed)
 
 
 def test_slash_commands_never_reach_the_model_or_the_log(
@@ -742,3 +859,82 @@ def test_batch_stops_when_the_server_is_down(
     assert result.exit_code == 1, output
     assert "Stopped: ModelUnavailable: connection refused" in output
     assert "0/1 runs complete" in output
+
+
+# WBS 13.6 (#254): the scenario picker and the random seed.
+
+
+def _play_without(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: FakeClient, keys: str, *extra: str
+) -> tuple[int, str]:
+    """`play` with only the options in `extra`: no --scenario or --seed unless given.
+    `keys` hold the menu's number, if any, and the Enter after the briefing."""
+    monkeypatch.setattr(cli, "connect", lambda config: nullcontext(client))
+    result = CliRunner().invoke(cli.app, ["play", "--runs", str(tmp_path), *extra], input=keys)
+    return result.exit_code, " ".join(result.output.replace("│", " ").split())
+
+
+def _menu_number(scenario_id: str) -> str:
+    ids = [row.scenario_id for row in picker.choices()]
+    return str(ids.index(scenario_id) + 1)
+
+
+def test_play_with_no_scenario_opens_the_menu(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    keys = f"seventeen\n0\n{_menu_number(SCENARIO.scenario_id)}\n\nI look around\n"
+    code, output = _play_without(monkeypatch, tmp_path, FakeClient(LOOK), keys, "--seed", str(SEED))
+
+    assert code == 0, output
+    assert "Choose a scenario" in output
+    assert output.count(picker.INVALID) == 2, "a word and an out-of-range number are refused"
+    assert SCENARIO.opening_narration in output
+    assert len(_records(tmp_path)) == 1, "the picked scenario is played at the given seed"
+
+
+def test_leaving_the_menu_loads_no_model(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(cli, "connect", _never_connect)
+    result = CliRunner().invoke(cli.app, ["play", "--runs", str(tmp_path)], input="")
+    assert result.exit_code == 0, result.output
+    assert not list(tmp_path.rglob("*.jsonl"))
+
+
+def test_a_given_scenario_and_seed_skip_the_menu(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    code, output = _play(monkeypatch, tmp_path, FakeClient(LOOK), "I look around\n")
+    assert code == 0, output
+    assert "Choose a scenario" not in output
+    replay = f"Seed {SEED}. To play this game again: python -m adm.cli play --scenario"
+    assert output.count(replay) == 2, "the seed is shown at the start and the end"
+
+
+def test_a_drawn_seed_is_printed_and_replays_the_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Acceptance of #254: the printed seed and the same inputs give the same
+    state hashes, and the same log but for timings."""
+    keys = "\nI look around the cellar\nI search the barrels\nI look again\n"
+    toolcalls = (LOOK, LOOK, LOOK)
+    scenario = ("--scenario", str(SCENARIO_PATH))
+    code, output = _play_without(
+        monkeypatch, tmp_path / "first", FakeClient(*toolcalls), keys, *scenario
+    )
+    assert code == 0, output
+    found = re.findall(r"Seed (\d+)\. To play this game again: .*? --seed (\d+)", output)
+    assert len(found) == 2 and all(a == b == found[0][0] for a, b in found), output
+    seed = int(found[0][0])
+    assert picker.SEED_MIN <= seed <= picker.SEED_MAX
+
+    args = (*scenario, "--seed", str(seed))
+    code, again = _play_without(
+        monkeypatch, tmp_path / "again", FakeClient(*toolcalls), keys, *args
+    )
+    assert code == 0, again
+
+    first = read_log(log_path(tmp_path / "first", "D", SCENARIO.scenario_id, seed))
+    second = read_log(log_path(tmp_path / "again", "D", SCENARIO.scenario_id, seed))
+    assert len(first) == 3 and first[0]["seed"] == seed
+    hashes = [(r["state_before_hash"], r["state_after_hash"]) for r in first]
+    assert hashes == [(r["state_before_hash"], r["state_after_hash"]) for r in second]
+    assert log_differences(first, second) == []
