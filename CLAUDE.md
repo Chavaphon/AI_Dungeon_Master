@@ -217,6 +217,7 @@ adm/
     briefing.py       # the scenario briefing before play: who you are, what you carry, quests, people, places
     status.py         # the status panel after each turn: health word and bar, charges, dodging, the fight
     screen.py         # how play draws: narration, result and system styles, spinner, --no-color
+    recap.py          # the end-of-scenario recap from the log's state diffs, and what to do next
   cli.py
 config/
   model.json
@@ -1181,6 +1182,10 @@ Added at WBS 13.4 (reasons in `docs/decisions.md`):
 Added at WBS 13.5 (reasons in `docs/decisions.md`):
 
 80. After each turn, `play` shows a status panel read from a copy of the state: the player's health as a band word and a 10-cell bar (the numbers in veteran mode), spell charges, dodging, and in a fight the round, whose turn it is and the turn order (`adm/play/status.py`). Everything `play` prints goes through a `Screen` (`adm/play/screen.py`): narration plain, result lines cyan, system messages dimmed, and a spinner while the model replies. `--no-color` makes a plain screen: no colour system, so no ANSI escape codes, every panel flattened to its title line and text, no health bar, and the spinner one printed line. The panel and the screen are display only: the log and the model calls are the same with the panel on or off and with or without `--no-color`. `rich` and `typer` only.
+
+Added at WBS 13.10 (reasons in `docs/decisions.md`):
+
+81. A `play` scenario is over when its last encounter has started and been won (victory) or the player is knocked out (defeat); then, and on `/quit`, end of input or Ctrl+C ("ended early" unless already won), a recap panel shows the outcome, the quests completed or failed, the player's items gained and lost, the turns played (and how many were asked to rephrase) and the seed with its replay command. Item and quest changes are added up from every record's `state_diff`; the recap makes no model call and writes nothing. Then a numbered offer: Keep playing (after a victory only; the end is not shown again), Play again at a newly drawn seed, Choose another scenario from the 13.6 menu, or Quit; Ctrl+C, or end of input at the offer, quits (`adm/play/recap.py`).
 
 ## 16. Open questions for the team
 
