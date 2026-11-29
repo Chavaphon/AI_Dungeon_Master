@@ -37,6 +37,12 @@ turn order (`adm/play/status.py`, WBS 13.5). Everything is drawn through a
 are styled differently, and "The Dungeon Master is thinking..." spins while
 the model replies. `--no-color` draws with no colour and no box drawing, for
 screen readers and light terminals. Neither is logged or sent to the model.
+When the scenario's last fight is won, or the player is knocked out, and on
+`/quit`, end of input or Ctrl+C, a recap shows the outcome, the quests finished
+or failed, the items gained and lost, the turns played and the seed, read from
+the audit records and the final state (`adm/play/recap.py`, WBS 13.10). Then
+the player can keep playing (after a victory), play again at a new seed,
+choose another scenario or quit; Ctrl+C quits with no offer.
 An input that starts with `/` is a slash command (`adm/play/commands.py`,
 WBS 13.1): `/help`, `/status`, `/inventory`, `/quests`, `/rules` and
 `/glossary` are answered here, from a copy of the state, before the turn loop,
@@ -110,6 +116,8 @@ from adm.play.briefing import BEGIN, briefing
 from adm.play.commands import HINT, is_command, run_command
 from adm.play.guide import guide as how_to_play
 from adm.play.hints import hint_block
+from adm.play.recap import CHOOSE_NEXT, Next, Outcome, choices, ending, next_menu, recap
+from adm.play.recap import INVALID as NEXT_INVALID
 from adm.play.results import result_lines
 from adm.play.screen import SYSTEM, Screen
 from adm.play.status import status_panel
@@ -236,13 +244,23 @@ def play(
 ) -> None:
     """Play a scenario interactively under condition D. With no --scenario, choose
     one from a menu; with no --seed, a seed is drawn and printed so the game can
-    be played again."""
+    be played again. At the end, play again or choose another scenario."""
     screen = Screen.make(plain=no_color)
-    console = screen.console
     if scenario is None:
         scenario = _pick(screen)
-    if seed is None:
-        seed = picker.draw_seed()
+    while True:
+        # A new session is a new log, so every game after the first draws a seed.
+        nxt = _session(screen, scenario, seed or picker.draw_seed(), runs, mode)
+        if nxt is Next.QUIT:
+            return
+        if nxt is Next.CHOOSE:
+            scenario = _pick(screen)
+        seed = None
+
+
+def _session(screen: Screen, scenario: Path, seed: int, runs: Path, mode: Mode) -> Next:
+    """One game of `scenario` at `seed`, and what the player wants next."""
+    console = screen.console
     replay = f"Seed {seed}. To play this game again: {picker.replay_command(scenario, seed)}"
     loaded = load_scenario(scenario)
     opened = open_session(console, loaded, seed, runs, D, working=screen.working)
@@ -251,8 +269,7 @@ def play(
         screen.show(briefing(loaded, session.state.model_copy(deep=True), mode))
         screen.system(replay)
         assert isinstance(session, Session), "play is always condition D"
-        _loop(screen, session, mode)
-        screen.system(replay)
+        return _loop(screen, session, mode, replay)
 
 
 def _pick(screen: Screen) -> Path:
@@ -428,18 +445,20 @@ def _batch_report(
         console.print(f"Stopped: {result.stopped}", markup=False)
 
 
-def _loop(screen: Screen, session: Session, mode: Mode) -> None:
-    # Ctrl+C mid-turn ends the session too: that turn is not logged. The mode
-    # and the screen only reach display code, never the session (CLAUDE.md
-    # items 75 and 80).
+def _loop(screen: Screen, session: Session, mode: Mode, replay: str) -> Next:
+    # Ctrl+C mid-turn ends the session too: that turn is not logged, and the
+    # recap is shown with no offer. The mode and the screen only reach display
+    # code, never the session (CLAUDE.md items 75 and 80).
     # The briefing waits for Enter (WBS 13.4): whatever is typed there is not
     # an input, and end of input there ends the session before any turn.
+    nxt = Next.QUIT
     try:
         if _begins(screen):
-            _turns(screen, session, mode)
+            nxt = _turns(screen, session, mode, replay)
     except KeyboardInterrupt:
-        pass
+        _show_recap(screen, session, replay)
     _report(screen.console, session, style=SYSTEM)
+    return nxt
 
 
 def _begins(screen: Screen) -> bool:
@@ -452,11 +471,14 @@ def _begins(screen: Screen) -> bool:
     return True
 
 
-def _turns(screen: Screen, session: Session, mode: Mode) -> None:
+def _turns(screen: Screen, session: Session, mode: Mode, replay: str) -> Next:
     # Hints are shown when the state may have changed: at the start and after
     # each turn, not again after a command or a blank line. The status panel
     # is shown after each turn (WBS 13.5). Both read a copy of the state.
+    # When the scenario ends, the recap and the offer follow (WBS 13.10); after
+    # a victory the player may keep playing, and the end is not shown again.
     fresh = True
+    ended = False
     while True:
         if fresh and mode is Mode.BEGINNER:
             block = hint_block(session.state.model_copy(deep=True))
@@ -467,7 +489,7 @@ def _turns(screen: Screen, session: Session, mode: Mode) -> None:
         try:
             text = screen.input(f"\n{PROMPT}").strip()
         except EOFError:
-            return
+            return _finish(screen, session, replay)
         if not text:
             continue
         if is_command(text):
@@ -475,7 +497,7 @@ def _turns(screen: Screen, session: Session, mode: Mode) -> None:
             command = run_command(text, session.state.model_copy(deep=True), mode)
             screen.show(command.renderable)
             if command.quit:
-                return
+                return _finish(screen, session, replay)
             continue
         with screen.working():
             turn = session.play(text)
@@ -490,6 +512,42 @@ def _turns(screen: Screen, session: Session, mode: Mode) -> None:
         screen.blank()
         screen.show(status_panel(state, mode, bar=not screen.plain))
         fresh = True
+        if not ended and _outcome(session) is not None:
+            nxt = _finish(screen, session, replay)
+            if nxt is not Next.KEEP:
+                return nxt
+            ended = True
+
+
+def _outcome(session: Session) -> Outcome | None:
+    """The scenario's outcome if it is over (`adm/play/recap.py`), read from a
+    copy of the state."""
+    state = session.state.model_copy(deep=True)
+    return ending(session.scenario, state, session.encounters_started)
+
+
+def _show_recap(screen: Screen, session: Session, replay: str) -> Outcome:
+    """The recap, from the log's records and a copy of the final state."""
+    outcome = _outcome(session) or Outcome.EARLY
+    screen.blank()
+    screen.show(recap(session.log.records(), session.state.model_copy(deep=True), outcome, replay))
+    return outcome
+
+
+def _finish(screen: Screen, session: Session, replay: str) -> Next:
+    """The recap, then what the player chooses next. End of input or Ctrl+C
+    at the offer quits."""
+    offers = choices(_show_recap(screen, session, replay))
+    screen.blank()
+    screen.show(next_menu(offers))
+    try:
+        while True:
+            index = picker.parse_choice(screen.input(f"\n{CHOOSE_NEXT} {PROMPT}"), len(offers))
+            if index is not None:
+                return offers[index]
+            screen.system(NEXT_INVALID)
+    except (EOFError, KeyboardInterrupt):
+        return Next.QUIT
 
 
 def _report(console: Console, session: Harness, style: str = "none") -> None:

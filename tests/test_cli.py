@@ -37,6 +37,8 @@ from adm.play import picker
 from adm.play.briefing import AI_LABEL, BEGIN
 from adm.play.commands import HINT, UNKNOWN
 from adm.play.hints import TITLE
+from adm.play.recap import INVALID as NEXT_INVALID
+from adm.play.recap import NEXT_TITLE
 from adm.play.results import result_lines
 from adm.play.screen import THINKING
 from adm.play.vocabulary import JARGON, Mode
@@ -61,6 +63,18 @@ class FakeClient:
     def chat(self, messages: Sequence[Message], *, phase: Phase, seed: int) -> ModelReply:
         reply = NARRATION if phase == "narration" else self.toolcalls.pop(0)
         return ModelReply(reply, 3000, 40, 0, 0, "stop", 0)
+
+
+class RecordingClient(FakeClient):
+    """A FakeClient that keeps every request it was sent."""
+
+    def __init__(self, *toolcalls: str) -> None:
+        super().__init__(*toolcalls)
+        self.calls: list[tuple[Phase, list[Message], int]] = []
+
+    def chat(self, messages: Sequence[Message], *, phase: Phase, seed: int) -> ModelReply:
+        self.calls.append((phase, list(messages), seed))
+        return super().chat(messages, phase=phase, seed=seed)
 
 
 def _play(
@@ -246,6 +260,120 @@ def test_no_color_has_no_escape_codes_and_no_box_drawing(
     assert log_differences(first, _records(tmp_path / "beginner")) == [], "the same log"
 
 
+# --- the end-of-scenario recap (WBS 13.10) ---------------------------------------------
+
+
+class ScriptClient(RecordingClient):
+    """Proposes the expected call of the scripted input the player typed, as
+    the replay harness does, and keeps every request."""
+
+    def __init__(self, scenario: Scenario = SCENARIO) -> None:
+        super().__init__()
+        self.expected = {i.text: i.expected_call for i in scenario.scripted_inputs}
+
+    def chat(self, messages: Sequence[Message], *, phase: Phase, seed: int) -> ModelReply:
+        if phase == "toolcall":
+            said = next(m["content"] for m in messages if m["role"] == "user")
+            self.toolcalls = [json.dumps(self.expected.get(said) or {"tool": None})]
+        return super().chat(messages, phase=phase, seed=seed)
+
+
+def _through_the_fight() -> list[str]:
+    """s01's inputs up to the one that wins its only fight (input 6 at seed 12345)."""
+    return [i.text for i in SCENARIO.scripted_inputs[:7]]
+
+
+def test_quit_shows_the_recap_and_the_offer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    keys = "\n".join([SCENARIO.scripted_inputs[0].text, "/quit", "seven", "3"]) + "\n"
+    code, output = _play(monkeypatch, tmp_path, ScriptClient(), keys)
+    assert code == 0, output
+    assert "How it went" in output and "Ended early." in output
+    assert "Turns played: 1" in output and f"Seed {SEED}." in output
+    assert "1. Play again (new seed) 2. Choose another scenario 3. Quit" in output
+    assert "Keep playing" not in output, "only after a victory"
+    assert NEXT_INVALID in output, "a word is refused"
+    assert output.index("How it went") < output.index("1 turns (0 failed)")
+
+
+def test_the_recap_makes_no_model_call_and_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The acceptance of #260: a session with the recap and the same session
+    with it patched out make the same model calls and the same log."""
+    keys = "\n".join([*_through_the_fight(), "4"]) + "\n"
+    shown, hidden = ScriptClient(), ScriptClient()
+    code, with_recap = _play(monkeypatch, tmp_path / "on", shown, keys)
+    assert code == 0, with_recap
+    monkeypatch.setattr(cli, "recap", lambda records, state, outcome, replay: Text())
+    code, without = _play(monkeypatch, tmp_path / "off", hidden, keys)
+    assert code == 0, without
+
+    assert "Victory!" in with_recap and "Victory!" not in without
+    assert shown.calls == hidden.calls
+    first, second = _records(tmp_path / "on"), _records(tmp_path / "off")
+    assert len(first) == len(second) == 7, "one record per input, none for the recap"
+    assert log_differences(first, second) == []
+
+
+def test_winning_the_last_fight_ends_the_scenario_and_offers_to_keep_playing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    after = SCENARIO.scripted_inputs[7].text
+    keys = "\n".join([*_through_the_fight(), "1", after, "/quit", "4"]) + "\n"
+    client = ScriptClient()
+    code, output = _play(monkeypatch, tmp_path, client, keys)
+    assert code == 0, output
+    assert output.count("Victory! Every enemy is knocked out.") == 2, "at the end and on /quit"
+    assert "1. Keep playing 2. Play again (new seed) 3. Choose another scenario 4. Quit" in output
+    assert [r["player_input"] for r in _records(tmp_path)] == [*_through_the_fight(), after]
+
+
+def test_play_again_starts_a_new_game_at_a_new_seed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(picker, "draw_seed", lambda: 424242)
+    first = SCENARIO.scripted_inputs[0].text
+    keys = "\n".join([first, "/quit", "1", "", first, "/quit", "3"]) + "\n"
+    code, output = _play(monkeypatch, tmp_path, ScriptClient(), keys)
+    assert code == 0, output
+    assert output.count("You are...") == 2, "a second briefing"
+    for seed in (SEED, 424242):
+        assert len(read_log(log_path(tmp_path, "D", SCENARIO.scenario_id, seed))) == 1
+
+
+def test_choose_another_scenario_opens_the_menu(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(picker, "draw_seed", lambda: 424242)
+    other = load_scenario(ROOT / "scenarios" / "s02_toll_bridge.json")
+    keys = "\n".join(["/quit", "2", _menu_number(other.scenario_id), "", "/quit", "3"]) + "\n"
+    code, output = _play(monkeypatch, tmp_path, ScriptClient(), keys)
+    assert code == 0, output
+    assert "Choose a scenario" in output and other.opening_narration in output
+    assert not log_path(tmp_path, "D", other.scenario_id, 424242).exists(), "no turn, no log"
+    assert output.count("How it went") == 2
+
+
+def test_ctrl_c_shows_the_recap_with_no_offer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    typed = iter(["", "I look around the cellar"])
+
+    def keyboard(self: object, prompt: str = "", **kwargs: object) -> str:
+        try:
+            return next(typed)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+
+    monkeypatch.setattr(cli.Console, "input", keyboard)
+    code, output = _play(monkeypatch, tmp_path, FakeClient(LOOK), "")
+    assert code == 0, output
+    assert "Ended early." in output and "Turns played: 1" in output
+    assert NEXT_TITLE not in output
+
+
 # --- slash commands (WBS 13.1) ---------------------------------------------------
 
 ATTACK = json.dumps(
@@ -258,18 +386,6 @@ ATTACK = json.dumps(
         },
     }
 )
-
-
-class RecordingClient(FakeClient):
-    """A FakeClient that keeps every request it was sent."""
-
-    def __init__(self, *toolcalls: str) -> None:
-        super().__init__(*toolcalls)
-        self.calls: list[tuple[Phase, list[Message], int]] = []
-
-    def chat(self, messages: Sequence[Message], *, phase: Phase, seed: int) -> ModelReply:
-        self.calls.append((phase, list(messages), seed))
-        return super().chat(messages, phase=phase, seed=seed)
 
 
 def test_slash_commands_never_reach_the_model_or_the_log(
