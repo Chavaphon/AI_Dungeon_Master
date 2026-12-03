@@ -20,7 +20,8 @@ never a combatant of an encounter. It waits for Enter, then shows a line
 pointing to `/help`, and the player types one input per turn. Each
 turn shows one result line per mechanical outcome (the player's executed call
 and any NPC actions: dice, hit or miss, damage, hit points), then the
-narration; a failed turn shows the request to rephrase. The result lines are
+narration; a failed turn says why, in plain words, and what to try instead
+(`adm/play/failures.py`, WBS 13.8). The result lines are
 built from the turn's audit record (`adm/play/results.py`) and are display
 only: nothing is added to the record or to any prompt.
 `play` is in beginner mode by default (WBS 13.2): result lines and commands
@@ -114,6 +115,7 @@ from adm.orchestration.session import (
 from adm.play import picker
 from adm.play.briefing import BEGIN, briefing
 from adm.play.commands import HINT, is_command, run_command
+from adm.play.failures import failure_message
 from adm.play.guide import guide as how_to_play
 from adm.play.hints import hint_block
 from adm.play.recap import CHOOSE_NEXT, Next, Outcome, choices, ending, next_menu, recap
@@ -510,7 +512,8 @@ def _turns(screen: Screen, session: Session, mode: Mode, replay: str) -> Next:
         if turn.record["turn_failure"] is None:
             screen.narration(turn.message)
         else:
-            screen.system(turn.message)
+            # Why it failed and what to try, from the record (WBS 13.8).
+            screen.system(failure_message(turn.record, state) or turn.message)
         screen.blank()
         screen.show(status_panel(state, mode, bar=not screen.plain))
         fresh = True

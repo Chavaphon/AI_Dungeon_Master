@@ -36,6 +36,7 @@ from adm.orchestration.loop import REPHRASE
 from adm.play import picker
 from adm.play.briefing import AI_LABEL, BEGIN
 from adm.play.commands import HINT, UNKNOWN
+from adm.play.failures import NOT_USED
 from adm.play.hints import TITLE
 from adm.play.recap import INVALID as NEXT_INVALID
 from adm.play.recap import NEXT_TITLE
@@ -48,6 +49,7 @@ SCENARIO_PATH = ROOT / "scenarios" / "s01_cellar.json"
 SCENARIO = load_scenario(SCENARIO_PATH)
 SEED = 12345
 
+UNDERSTOOD = "The Dungeon Master didn't understand that."
 LOOK = json.dumps(
     {"tool": "skill_check", "arguments": {"actor_id": "pc_lyra", "skill": "perception", "dc": 12}}
 )
@@ -116,7 +118,8 @@ def test_a_session_is_played_end_to_end(monkeypatch: pytest.MonkeyPatch, tmp_pat
     line = result_lines(_records(tmp_path)[0], _initial(), Mode.BEGINNER)[0]
     assert line.startswith("Your perception check:"), "beginner mode by default"
     assert output.index(line) < output.index(NARRATION), "the result line comes first"
-    assert REPHRASE in output
+    # A failed turn says why in plain words (WBS 13.8), not just "rephrase".
+    assert f"{UNDERSTOOD} " in output and NOT_USED in output and REPHRASE not in output
     records = _records(tmp_path)
     assert [r["player_input"] for r in records] == ["I look around the cellar", "mumble"]
     assert [r["turn_failure"] for r in records] == [None, "unparseable"]
@@ -254,7 +257,7 @@ def test_no_color_has_no_escape_codes_and_no_box_drawing(
         )
         assert "\x1b" not in plain
         assert BOXES.search(plain) is None, BOXES.search(plain)
-        for shown in ("You are...", "Fight, round ", "Glossary", REPHRASE, THINKING):
+        for shown in ("You are...", "Fight, round ", "Glossary", UNDERSTOOD, THINKING):
             assert shown in plain
     first = _records(tmp_path / "styled")
     assert log_differences(first, _records(tmp_path / "beginner")) == [], "the same log"
@@ -1000,3 +1003,30 @@ def test_tutorial_tips_leave_the_session_unchanged(
     )
     assert len(first) == len(second) == 2
     assert log_differences(first, second) == []
+
+
+# WBS 13.8 (#258): plain-English messages when a turn fails.
+
+
+def test_failure_messages_are_never_logged_or_sent_to_the_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The acceptance of #258: the same session with the messages on and off
+    makes the same model calls and a log identical but for timings."""
+    garbled = "Lyra looks."
+    keys = "I look around the cellar\nmumble\nI look again\n"
+    on = RecordingClient(LOOK, garbled, garbled, garbled, LOOK)
+    off = RecordingClient(LOOK, garbled, garbled, garbled, LOOK)
+    code, shown = _play(monkeypatch, tmp_path / "on", on, keys)
+    assert code == 0, shown
+    monkeypatch.setattr(cli, "failure_message", lambda record, state: None)
+    code, hidden = _play(monkeypatch, tmp_path / "off", off, keys)
+    assert code == 0, hidden
+
+    assert UNDERSTOOD in shown and UNDERSTOOD not in hidden
+    assert REPHRASE in hidden, "without a message, the loop's own request is shown"
+    assert on.calls == off.calls
+    first, second = _records(tmp_path / "on"), _records(tmp_path / "off")
+    assert [r["turn_failure"] for r in first] == [None, "unparseable", None]
+    assert log_differences(first, second) == []
+    assert not any(UNDERSTOOD in json.dumps(r) for r in first), "never logged"

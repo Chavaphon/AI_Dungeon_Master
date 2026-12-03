@@ -1,7 +1,7 @@
 """The how-to-play guide (WBS 13.3, #256): `HOW_TO_PLAY.md` covers #256's
 eight topics in order, in the beginner vocabulary with no jargon left
 unexplained, never calls the game 5e, and stays in step with the game's
-commands and its request to rephrase. `python -m adm.cli guide` prints it, and
+commands and its failure messages. `python -m adm.cli guide` prints it, and
 `/help` is its short version and points to it.
 
 Run: pytest tests/play/test_guide.py -v
@@ -15,8 +15,8 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from adm import cli
-from adm.orchestration.loop import REPHRASE
 from adm.play.commands import COMMANDS, QUIT, run_command
+from adm.play.failures import NOT_USED
 from adm.play.guide import GUIDE, POINTER, guide, guide_text
 from adm.play.vocabulary import JARGON, TERMS, Mode
 
@@ -30,7 +30,7 @@ SECTIONS = [
     "Health",
     "The three skills",
     "The two spells",
-    "When the game asks you to rephrase",
+    "When something you try does not work",
     "Commands",
 ]
 
@@ -106,8 +106,11 @@ def test_the_game_is_inspired_by_never_5e() -> None:
     assert not re.search(r"5e|5th edition|fifth edition|compatible", TEXT, flags=re.IGNORECASE)
 
 
-def test_the_rephrase_section_quotes_the_game() -> None:
-    assert f"> {REPHRASE}" in _section("When the game asks you to rephrase")
+def test_the_failure_section_quotes_the_game() -> None:
+    """Its examples are messages `play` shows (tests/play/test_failures.py
+    builds them); here, each ends as every failure message does."""
+    quotes = re.findall(r"^> (.+)$", _section("When something you try does not work"), re.M)
+    assert len(quotes) == 2 and all(q.endswith(NOT_USED) for q in quotes)
 
 
 def test_every_command_is_in_the_guide() -> None:

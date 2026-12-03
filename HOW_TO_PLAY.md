@@ -82,13 +82,15 @@ Some characters can cast spells. There are only two:
 
 `/status` shows how many spell charges you have left.
 
-## 7. When the game asks you to rephrase
+## 7. When something you try does not work
 
-Sometimes you will see:
+Sometimes the game cannot do what you typed. It tells you why, in plain words, and what to try instead. For example:
 
-> I couldn't turn that into an action. Could you rephrase it?
+> Giant rat 1 is already knocked out. You could attack: giant rat 2. Your turn is not used up.
 
-It means the game could not match what you typed to something your character can do right now. Your character did not act, and your turn is not used up. Try:
+> The Dungeon Master didn't understand that. Try describing one action, like "look around". Your turn is not used up.
+
+Your character did not act, and your turn is not used up. In general, try:
 
 - **One action at a time.** "I attack the rat" rather than "I attack the rat, grab the keys and run".
 - **Name who or what.** "I attack giant rat 2" rather than "I attack it". `/status` shows everyone's names.
