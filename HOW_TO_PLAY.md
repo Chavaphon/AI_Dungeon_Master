@@ -8,7 +8,7 @@ A short guide for anyone who has never played a role-playing game. Reading it ta
 python -m adm.cli play --scenario scenarios/s01_cellar.json --seed 12345
 ```
 
-"The Cellar Rats" is a good first game: one short fight and a few people to talk to. You can show this guide again at any time with `python -m adm.cli guide`, or type `/help` during a game for the short version.
+Never played before? Start with the tutorial, "First Steps": it shows you what to type at each step. Run `python -m adm.cli play` and choose it from the menu (it is first, marked "Start here"). After that, "The Cellar Rats" is a good first adventure: one short fight and a few people to talk to. You can show this guide again at any time with `python -m adm.cli guide`, or type `/help` during a game for the short version.
 
 ## 1. What is this game?
 

@@ -7,6 +7,7 @@ Run: pytest tests/play/test_briefing.py -v
 """
 
 import io
+import json
 import re
 from pathlib import Path
 
@@ -28,8 +29,15 @@ def _scenarios() -> list[Scenario]:
     return [load_scenario(path) for path in SCENARIOS]
 
 
-def test_there_are_sixteen_scenarios() -> None:
-    assert len(SCENARIOS) == 16
+def test_every_scenario_is_a_main_grid_scenario_or_a_tutorial() -> None:
+    """The 16 main-grid scenarios, plus the play-only tutorials (WBS 13.9), so
+    the briefing tests below cover every scenario a player can pick."""
+    manifest = json.loads((ROOT / "experiments" / "main_grid.json").read_text(encoding="utf-8"))
+    main = {Path(p).name for p in manifest["scenarios"]}
+    assert len(main) == 16
+    tutorials = {p.name for p in SCENARIOS if p.stem.startswith("tut")}
+    assert {p.name for p in SCENARIOS} == main | tutorials
+    assert tutorials, "the tutorial is briefed too"
 
 
 def _spoilers(scenario: Scenario) -> set[str]:

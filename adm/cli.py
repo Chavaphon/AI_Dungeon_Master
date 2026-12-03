@@ -121,6 +121,7 @@ from adm.play.recap import INVALID as NEXT_INVALID
 from adm.play.results import result_lines
 from adm.play.screen import SYSTEM, Screen
 from adm.play.status import status_panel
+from adm.play.tutorial import TUTORIALS, Progress, tip
 from adm.play.vocabulary import Mode
 
 # The audit log's conditions (schemas/audit.schema.json), and the harness of
@@ -472,16 +473,17 @@ def _begins(screen: Screen) -> bool:
 
 
 def _turns(screen: Screen, session: Session, mode: Mode, replay: str) -> Next:
-    # Hints are shown when the state may have changed: at the start and after
-    # each turn, not again after a command or a blank line. The status panel
+    # Hints, or the tutorial's tip, are shown when the state may have changed:
+    # at the start and after each turn, not again after a command or a blank
+    # line. The status panel
     # is shown after each turn (WBS 13.5). Both read a copy of the state.
     # When the scenario ends, the recap and the offer follow (WBS 13.10); after
     # a victory the player may keep playing, and the end is not shown again.
     fresh = True
     ended = False
     while True:
-        if fresh and mode is Mode.BEGINNER:
-            block = hint_block(session.state.model_copy(deep=True))
+        if fresh:
+            block = _guidance(session, mode)
             if block is not None:
                 screen.blank()
                 screen.system(block)
@@ -517,6 +519,19 @@ def _turns(screen: Screen, session: Session, mode: Mode, replay: str) -> Next:
             if nxt is not Next.KEEP:
                 return nxt
             ended = True
+
+
+def _guidance(session: Session, mode: Mode) -> str | None:
+    """In the tutorial, its tip for the player's progress, in both modes
+    (WBS 13.9); otherwise the beginner hints (WBS 13.7). Both read copies."""
+    played = sum(r["turn_failure"] is None for r in session.log.records())
+    progress = Progress(session.state.model_copy(deep=True), played, session.encounters_started)
+    found = tip(session.scenario.scenario_id, progress)
+    if found is not None or session.scenario.scenario_id in TUTORIALS:
+        return found
+    if mode is Mode.BEGINNER:
+        return hint_block(session.state.model_copy(deep=True))
+    return None
 
 
 def _outcome(session: Session) -> Outcome | None:
