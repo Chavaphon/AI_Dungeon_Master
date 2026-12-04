@@ -219,6 +219,7 @@ adm/
     screen.py         # how play draws: narration, result and system styles, spinner, --no-color
     recap.py          # the end-of-scenario recap from the log's state diffs, and what to do next
     tutorial.py       # the tutorial's step-by-step tips, chosen by the player's progress, never in the scenario
+    failures.py       # plain-English messages for a failed turn: one per rejection code and turn_failure kind
   cli.py
 config/
   model.json
@@ -1191,6 +1192,10 @@ Added at WBS 13.10 (reasons in `docs/decisions.md`):
 Added at WBS 13.9 (reasons in `docs/decisions.md`):
 
 82. `scenarios/tut01_first_steps.json` is the play-only tutorial: look around, pick up a lantern, talk to Tamsin (a quest starts), fight one weak rat, heal with Cure Wounds, finish the quest and thank Tamsin; it is in no experiment manifest. Its tips live in `adm/play/tutorial.py`, never in the scenario, and are chosen by the player's progress read from a copy of the state, not by input count: the fight tip while a fight is on, else the first step whose goal is not met, none once the player is knocked out. In the tutorial a tip replaces the beginner hints and is shown in both modes; tips are never logged or sent to the model. Tests that assumed exactly 16 scenarios now say 16 main-grid scenarios plus the tutorials.
+
+Added at WBS 13.8 (reasons in `docs/decisions.md`):
+
+83. When a turn fails, `play` shows a plain-English message in place of the loop's request to rephrase: why, and what to try instead, ending "Your turn is not used up." It is read from the turn's audit record (the last attempt's `rejection_code`, `valid_options` and rejected call, or a parse failure) with names from a copy of the state, like item 42. Every rejection code of §6.3 has its own message and every `turn_failure` kind one for anything else; messages use the beginner vocabulary and display names, never ids, in both modes, and are never logged or sent to the model (`adm/play/failures.py`).
 
 ## 16. Open questions for the team
 

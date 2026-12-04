@@ -105,7 +105,7 @@ def _help(state: GameState, mode: Mode) -> Panel:
         "In a fight everyone takes turns. On yours: attack, cast a spell or dodge.",
         "Looking around, sneaking, using items and talking do not use your turn.",
         "With no health left you are knocked out, not dead. Cure Wounds heals.",
-        "Asked to rephrase? Try one action at a time, and name who or what.",
+        "If something fails, the game says why. Try one action at a time, and name who.",
         "",
         "Commands (they do not use your turn and the Dungeon Master never sees them):",
     ]
