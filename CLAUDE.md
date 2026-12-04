@@ -218,6 +218,7 @@ adm/
     status.py         # the status panel after each turn: health word and bar, charges, dodging, the fight
     screen.py         # how play draws: narration, result and system styles, spinner, --no-color
     recap.py          # the end-of-scenario recap from the log's state diffs, and what to do next
+    tutorial.py       # the tutorial's step-by-step tips, chosen by the player's progress, never in the scenario
   cli.py
 config/
   model.json
@@ -1186,6 +1187,10 @@ Added at WBS 13.5 (reasons in `docs/decisions.md`):
 Added at WBS 13.10 (reasons in `docs/decisions.md`):
 
 81. A `play` scenario is over when its last encounter has started and been won (victory) or the player is knocked out (defeat); then, and on `/quit`, end of input or Ctrl+C ("ended early" unless already won), a recap panel shows the outcome, the quests completed or failed, the player's items gained and lost, the turns played (and how many were asked to rephrase) and the seed with its replay command. Item and quest changes are added up from every record's `state_diff`; the recap makes no model call and writes nothing. Then a numbered offer: Keep playing (after a victory only; the end is not shown again), Play again at a newly drawn seed, Choose another scenario from the 13.6 menu, or Quit; Ctrl+C, or end of input at the offer, quits (`adm/play/recap.py`).
+
+Added at WBS 13.9 (reasons in `docs/decisions.md`):
+
+82. `scenarios/tut01_first_steps.json` is the play-only tutorial: look around, pick up a lantern, talk to Tamsin (a quest starts), fight one weak rat, heal with Cure Wounds, finish the quest and thank Tamsin; it is in no experiment manifest. Its tips live in `adm/play/tutorial.py`, never in the scenario, and are chosen by the player's progress read from a copy of the state, not by input count: the fight tip while a fight is on, else the first step whose goal is not met, none once the player is knocked out. In the tutorial a tip replaces the beginner hints and is shown in both modes; tips are never logged or sent to the model. Tests that assumed exactly 16 scenarios now say 16 main-grid scenarios plus the tutorials.
 
 ## 16. Open questions for the team
 

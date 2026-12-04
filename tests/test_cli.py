@@ -938,3 +938,65 @@ def test_a_drawn_seed_is_printed_and_replays_the_session(
     hashes = [(r["state_before_hash"], r["state_after_hash"]) for r in first]
     assert hashes == [(r["state_before_hash"], r["state_after_hash"]) for r in second]
     assert log_differences(first, second) == []
+
+
+# WBS 13.9 (#259): the tutorial's tips.
+
+TUT_PATH = ROOT / "scenarios" / "tut01_first_steps.json"
+WREN_LOOK = json.dumps(
+    {"tool": "skill_check", "arguments": {"actor_id": "pc_wren", "skill": "perception", "dc": 10}}
+)
+LANTERN = json.dumps(
+    {
+        "tool": "modify_inventory",
+        "arguments": {"actor_id": "pc_wren", "item_id": "item_lantern", "delta": 1},
+    }
+)
+
+
+def _play_tutorial(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: FakeClient, keys: str, *extra: str
+) -> tuple[int, str]:
+    monkeypatch.setattr(cli, "connect", lambda config: nullcontext(client))
+    args = ["play", "--scenario", str(TUT_PATH), "--seed", str(SEED), "--runs", str(tmp_path)]
+    result = CliRunner().invoke(cli.app, [*args, *extra], input="\n" + keys)
+    return result.exit_code, " ".join(result.output.replace("│", " ").split())
+
+
+@pytest.mark.parametrize("mode", ["beginner", "veteran"])
+def test_the_tutorial_shows_its_tips_in_place_of_hints(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
+    keys = "I look around the storeroom\n/inventory\nI pick up the lantern\n"
+    client = FakeClient(WREN_LOOK, LANTERN)
+    code, output = _play_tutorial(monkeypatch, tmp_path, client, keys, "--mode", mode)
+
+    assert code == 0, output
+    assert TITLE not in output, "no beginner hints in the tutorial"
+    first = output.index("Tutorial, step 1 of 7")
+    second = output.index("Tutorial, step 2 of 7")
+    third = output.index("Tutorial, step 3 of 7")
+    assert first < output.index(NARRATION) < second < third
+    assert output.count("Tutorial, step 2 of 7") == 1, "not again after a command"
+    assert 'Try typing: "I pick up the lantern"' in output
+
+
+def test_tutorial_tips_leave_the_session_unchanged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    keys = "I look around the storeroom\nI pick up the lantern\n"
+    on, off = FakeClient(WREN_LOOK, LANTERN), FakeClient(WREN_LOOK, LANTERN)
+    code, shown = _play_tutorial(monkeypatch, tmp_path / "on", on, keys)
+    assert code == 0, shown
+    monkeypatch.setattr(cli, "_guidance", lambda session, mode: None)
+    code, hidden = _play_tutorial(monkeypatch, tmp_path / "off", off, keys)
+    assert code == 0, hidden
+
+    assert "Tutorial, step" in shown and "Tutorial, step" not in hidden
+    path = "D", "tut01_first_steps", SEED
+    first, second = (
+        read_log(log_path(tmp_path / "on", *path)),
+        read_log(log_path(tmp_path / "off", *path)),
+    )
+    assert len(first) == len(second) == 2
+    assert log_differences(first, second) == []

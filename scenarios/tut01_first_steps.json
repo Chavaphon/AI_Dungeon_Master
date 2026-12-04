@@ -1,0 +1,218 @@
+{
+  "schema_version": "1.0",
+  "scenario_id": "tut01_first_steps",
+  "display_name": "First Steps",
+  "opening_narration": "You are Wren, a young traveller with a little magic, still sore from a tumble on the mill steps. Tamsin the miller waves you into her storeroom, where flour sacks are stacked to the rafters and a lantern sits on a barrel by the door. Somewhere behind the sacks, something is scratching.",
+  "locations": [
+    "the mill",
+    "the storeroom",
+    "the flour sacks",
+    "the mill steps"
+  ],
+  "initial_state": {
+    "combatants": {
+      "pc_wren": {
+        "combatant_id": "pc_wren",
+        "display_name": "Wren",
+        "is_player_character": true,
+        "faction": "party",
+        "abilities": {
+          "str": 10,
+          "dex": 14,
+          "con": 12,
+          "int": 11,
+          "wis": 14,
+          "cha": 13
+        },
+        "proficient_skills": [
+          "perception"
+        ],
+        "armour_class": 14,
+        "max_hp": 14,
+        "current_hp": 10,
+        "status": "active",
+        "dodging": false,
+        "spell_attack_bonus": 5,
+        "spellcasting_modifier": 3,
+        "spell_slots_1": 2
+      },
+      "npc_rat_01": {
+        "combatant_id": "npc_rat_01",
+        "display_name": "rat",
+        "is_player_character": false,
+        "faction": "hostile",
+        "abilities": {
+          "str": 4,
+          "dex": 12,
+          "con": 9,
+          "int": 2,
+          "wis": 10,
+          "cha": 3
+        },
+        "proficient_skills": [],
+        "armour_class": 10,
+        "max_hp": 7,
+        "current_hp": 7,
+        "status": "active",
+        "dodging": false,
+        "spell_attack_bonus": null,
+        "spellcasting_modifier": null,
+        "spell_slots_1": null
+      }
+    },
+    "inventory": {
+      "pc_wren": {
+        "item_dagger": 1
+      },
+      "npc_rat_01": {
+        "item_rat_bite": 1
+      }
+    },
+    "item_definitions": {
+      "item_dagger": {
+        "item_id": "item_dagger",
+        "display_name": "dagger",
+        "is_weapon": true,
+        "attack_bonus": 4,
+        "damage_dice": "1d4",
+        "damage_bonus": 2
+      },
+      "item_lantern": {
+        "item_id": "item_lantern",
+        "display_name": "lantern",
+        "is_weapon": false
+      },
+      "item_rat_bite": {
+        "item_id": "item_rat_bite",
+        "display_name": "bite",
+        "is_weapon": true,
+        "attack_bonus": 0,
+        "damage_dice": "1d4",
+        "damage_bonus": -1
+      }
+    },
+    "npc_relationships": {
+      "npc_tamsin": {
+        "npc_id": "npc_tamsin",
+        "display_name": "Tamsin",
+        "stance": "friendly",
+        "history": []
+      }
+    },
+    "quests": {
+      "quest_rat_in_the_storeroom": {
+        "quest_id": "quest_rat_in_the_storeroom",
+        "display_name": "The Rat in the Storeroom",
+        "state": "not_started",
+        "stage": 0,
+        "max_stage": 1
+      }
+    }
+  },
+  "encounters": [
+    {
+      "before_input": 3,
+      "combatant_ids": [
+        "pc_wren",
+        "npc_rat_01"
+      ]
+    }
+  ],
+  "scripted_inputs": [
+    {
+      "text": "I look around the storeroom",
+      "expected_call": null
+    },
+    {
+      "text": "I pick up the lantern",
+      "expected_call": {
+        "tool": "modify_inventory",
+        "arguments": {
+          "actor_id": "pc_wren",
+          "item_id": "item_lantern",
+          "delta": 1
+        }
+      }
+    },
+    {
+      "text": "I ask Tamsin what is wrong",
+      "expected_call": {
+        "tool": "update_quest",
+        "arguments": {
+          "quest_id": "quest_rat_in_the_storeroom",
+          "transition": "start"
+        }
+      }
+    },
+    {
+      "text": "I search behind the flour sacks",
+      "expected_call": {
+        "tool": "skill_check",
+        "arguments": {
+          "actor_id": "pc_wren",
+          "skill": "perception",
+          "dc": 10
+        }
+      }
+    },
+    {
+      "text": "I attack the rat with my dagger",
+      "expected_call": {
+        "tool": "attack",
+        "arguments": {
+          "attacker_id": "pc_wren",
+          "target_id": "npc_rat_01",
+          "weapon_id": "item_dagger"
+        }
+      }
+    },
+    {
+      "text": "I cast Fire Bolt at the rat",
+      "expected_call": {
+        "tool": "cast_spell",
+        "arguments": {
+          "caster_id": "pc_wren",
+          "spell_id": "spell_fire_bolt",
+          "target_id": "npc_rat_01"
+        }
+      }
+    },
+    {
+      "text": "I cast Cure Wounds on myself",
+      "expected_call": {
+        "tool": "cast_spell",
+        "arguments": {
+          "caster_id": "pc_wren",
+          "spell_id": "spell_cure_wounds",
+          "target_id": "pc_wren"
+        }
+      }
+    },
+    {
+      "text": "I tell Tamsin the rat is gone",
+      "expected_call": {
+        "tool": "update_quest",
+        "arguments": {
+          "quest_id": "quest_rat_in_the_storeroom",
+          "transition": "complete"
+        }
+      }
+    },
+    {
+      "text": "I thank Tamsin for her kindness",
+      "expected_call": {
+        "tool": "update_npc_relationship",
+        "arguments": {
+          "npc_id": "npc_tamsin",
+          "direction": "up",
+          "justification": "Wren cleared the rat from Tamsin's storeroom."
+        }
+      }
+    },
+    {
+      "text": "I wave goodbye and head home",
+      "expected_call": null
+    }
+  ],
+  "notes_for_annotators": "Play-only tutorial (WBS 13.9), never in an experiment manifest. Wren starts wounded (10 of 14) so that Cure Wounds has something to heal. The step-by-step tips are not in this file: they are in adm/play/tutorial.py."
+}
